@@ -29,7 +29,6 @@ from reportlab.platypus import (
 from .template_texts import (
     APPLICANT_SIGN,
     VILLAGE_SIGN,
-    APPROVAL_HEADS,
     APPROVAL_SEAL,
     APPROVAL_SIGN,
 )
@@ -124,7 +123,7 @@ def _tick(options, selected, head, sep='\n'):
     ))
 
 
-def _p(text, size=10, align=0, leading=None, firstLineIndent=0):
+def _p(text, size=10, align=0, leading=None, firstLineIndent=0, rightIndent=0):
     font = _ensure_font()
     style = ParagraphStyle(
         'hb%d_%d' % (size, align),
@@ -133,6 +132,7 @@ def _p(text, size=10, align=0, leading=None, firstLineIndent=0):
         leading=leading or size * 1.45,
         alignment=align,
         firstLineIndent=firstLineIndent,
+        rightIndent=rightIndent,
         wordWrap='CJK',
     )
     return Paragraph(escape(_s(text)).replace('\n', '<br/>'), style)
@@ -478,6 +478,15 @@ def _build_apply(app, width, limit, applicant_signature_path=None):
     return table
 
 
+def _seal_indent(size=9):
+    """(盖章) 右缩进量：正好落在落款“月”字正上方，不贴最右。"""
+    font = _ensure_font()
+    tail = APPROVAL_SIGN[APPROVAL_SIGN.rfind('月'):]
+    month_center = pdfmetrics.stringWidth(tail, font, size) - pdfmetrics.stringWidth('月', font, size) / 2.0
+    seal_width = pdfmetrics.stringWidth(APPROVAL_SEAL, font, size)
+    return max(0.0, month_center - seal_width / 2.0)
+
+
 def _build_approval(app, width, limit):
     """审批表：9 列网格，按模板合并区拼装。"""
     ratios = (70.8, 49.2, 49.2, 49.2, 49.2, 49.2, 49.2, 41.6, 49.2)
@@ -528,11 +537,9 @@ def _build_approval(app, width, limit):
     for index, (key, label) in enumerate(labels):
         row = 11 + index
         put(row, 0, label, 9, 1)
-        # 意见格按空表原文：示例意见 + (盖章) + 空白负责人/年月日，落款贴右下角
+        # 意见格不再印示例意见正文，只留 (盖章) + 空白负责人/年月日，落款贴右下角
         grid[row][1] = [
-            _p(APPROVAL_HEADS.get(key, ''), 9, 1),
-            Spacer(1, 4),
-            _p(APPROVAL_SEAL, 9, 1),
+            _p(APPROVAL_SEAL, 9, 2, rightIndent=_seal_indent(9)),
             Spacer(1, 10),
             _p(APPROVAL_SIGN, 9, 2),
         ]
@@ -566,14 +573,6 @@ def _build_approval(app, width, limit):
     need = _need_height(reason, sum(col[2:]), 10)
     if need > heights[3]:
         heights[3] = need
-
-    body_width = sum(col[1:])
-    for index, (key, _label) in enumerate(labels):
-        row = 11 + index
-        head = APPROVAL_HEADS.get(key, '')
-        need = _need_height(head, body_width, 9) + 4 + 13 + 10 + 13 + 4
-        if need > heights[row]:
-            heights[row] = need
 
     heights = _fit_heights(heights, limit, 14.0)
     table = Table(grid, colWidths=col, rowHeights=heights, repeatRows=0)

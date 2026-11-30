@@ -18,6 +18,8 @@ BUILD_TYPES = [(1, '原址翻建'), (2, '改扩建'), (3, '异址新建')]
 LAND_TYPES = [(1, '建设用地'), (2, '未利用地'), (3, '农用地(耕地、林地、草地、其它  )')]
 
 # 落款沿用空表原文（template_texts），姓名/日期留空由当事人手写、盖章
+# 意见格 (盖章) 左补空档数：按 B:I 合并区宽 98.375 字符估算，使其落在“月”正上方
+SEAL_LEFT_PAD = 64
 
 # 面积统一按“数值 m²”输出，输入自带的中文单位先剥掉
 AREA_UNIT_RE = re.compile(r'\s*(平方米|平米|m²|m2|㎡)\s*$', re.IGNORECASE)
@@ -198,15 +200,21 @@ def _fill_approval(ws, app):
     _set(ws, 'F11', _s(app.get('approval_floors')))
     _set(ws, 'I11', _s(app.get('approval_height')))
 
-    # 五个机构意见格按空表原文打印（含示例意见、(盖章)、空白负责人/年月日），不写用户录入内容
-    # 行高保持模板的 75，不参与自动加高（原文行数固定，加高会撑成两页）
+    # 五个机构意见格只保留 (盖章) 与空白负责人/年月日，示例意见正文不再打印进表内
+    # 行高保持模板的 75，不参与自动加高（剩余内容固定，加高会撑成两页）
     # 负责人落款换成加宽空档的版本，只改字间距、文案不动，留出手写位置
+    # (盖章) 前面补空档，让它落在落款“月”字正上方，不贴单元格右边
     for row in (12, 13, 14, 15, 16):
         cell = ws['B%d' % row]
         value = str(cell.value or '')
+        seal = value.find('(盖章)')
+        if seal > 0:
+            value = value[seal:]
         index = value.rfind('负责人：')
         if index >= 0:
-            cell.value = value[:index] + ' ' * 30 + APPROVAL_SIGN
+            value = value[:index] + ' ' * 30 + APPROVAL_SIGN
+        cell.value = ' ' * SEAL_LEFT_PAD + value
+        cell.alignment = Alignment(horizontal='left', vertical='bottom', wrap_text=True)
 
 
 def export_app_xlsx(app):
@@ -227,6 +235,7 @@ def export_app_xlsx(app):
         _fill_approval(approval_ws, app)
     wb.save(out_path)
     return out_path
+
 
 
 

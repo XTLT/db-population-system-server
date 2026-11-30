@@ -317,6 +317,7 @@ _FLOW_PHRASES = (
     '建筑层数', '檐口高度', '相邻权利人', '成员大会', '代表大会',
     '填写具体方式', '沟通方式', '无异议', '异议为', '其他', '四至：', '记录如下',
 )
+_FLOW_HARD_BREAK = '\x00'  # _flow_p 内部硬换行标记，不进入 PDF 文本
 _FLOW_TOKEN_RE = re.compile(
     '(?:' + '|'.join(re.escape(item) for item in sorted(_FLOW_PHRASES, key=len, reverse=True)) + r')|'
     r'（[^（）]{1,12}）|“[^”]{1,12}”|'
@@ -375,7 +376,8 @@ def _pre_p(markup, size, align, leading, first_indent=0,
 
 
 def _flow_p(text, size, leading, width, first_indent=28,
-            first_line_indent=0, font=None, align=0):
+            first_line_indent=0, font=None, align=0, safety=16.0,
+            hard_break_marker=''):
     """按实际字宽排满一行再换行，避免手动断行留下大片空白。
 
     ReportLab 的 CJK 自动换行会把逗号、右括号放到下一行行首；这里先按字宽
@@ -387,7 +389,7 @@ def _flow_p(text, size, leading, width, first_indent=28,
     if not value:
         return _pre_p('', size, align, leading, first_indent,
                       first_line_indent, font)
-    safe_width = max(40.0, width - 16.0)
+    safe_width = max(40.0, width - safety)
     units = _FLOW_TOKEN_RE.findall(value)
     lines = []
     current = []
@@ -396,7 +398,32 @@ def _flow_p(text, size, leading, width, first_indent=28,
     available = rest_available - first_line_indent
     first_line = True
     for unit in units:
+        if hard_break_marker and unit == hard_break_marker:
+            if current:
+                lines.append(''.join(current))
+            current = []
+            current_width = 0.0
+            first_line = False
+            available = rest_available
+            continue
         unit_width = pdfmetrics.stringWidth(unit, font, size)
+        # “四至：”后第一个方位词过长时，只把“东至/南至/西至/北至”留在本行，
+        # 地名整体移到下一行，避免整个“四至：东至××”被带走、本行右侧空一大片。
+        if (unit.startswith(('东至', '南至', '西至', '北至')) and len(unit) > 2
+                and current and ''.join(current).endswith('四至：')):
+            head, tail = unit[:2], unit[2:]
+            head_width = pdfmetrics.stringWidth(head, font, size)
+            tail_width = pdfmetrics.stringWidth(tail, font, size)
+            if (current_width + head_width <= available
+                    and current_width + unit_width > available):
+                current.append(head)
+                current_width += head_width
+                lines.append(''.join(current))
+                current = [tail]
+                current_width = tail_width
+                first_line = False
+                available = rest_available
+                continue
         if current and current_width + unit_width > available:
             if unit[0] in _CLOSE_PUNCT:
                 # 标点不能出现在行首：宁可让本行略超一点，也粘在上一行。
@@ -677,23 +704,13 @@ def _meeting_story(apps, width, meeting_info=None):
     names = [_s(app.get('owner_name')) for app in apps]
     names_text = '、'.join(name for name in names if name) or (_BLANK * 6)
     count = len(apps)
-    # 单户按 3 号仿宋；多户时逐级缩小字号以保证一张会议记录能容纳全部户数。
-    if count == 1:
-        size = _GW_BODY_SIZE
-        leading = _GW_LEADING
-    elif count <= 3:
-        size = 13.5
-        leading = 24
-    elif count <= 6:
-        size = 12
-        leading = 21
-    elif count <= 20:
-        size = 10.5
-        leading = 18.5
-    else:
-        size = 9.5
-        leading = 17
+    # 公文版式：3 号仿宋、行距 28pt，按每行 28 字、每页 22 行自然分页。
+    # 不再为压页数缩小字号，户数多时允许加页。
+    size = _GW_BODY_SIZE
+    leading = _GW_LEADING
     first_line = size * 2
+    body_indent = 12          # 版心内缩 12pt，续行可排满 28 个汉字
+    flow_width = width
 
     if count == 1:
         intro = (
@@ -731,41 +748,56 @@ def _meeting_story(apps, width, meeting_info=None):
     story = _header('材料8', '农村集体经济组织成员（代表）会议记录',
                     gap_after=28, top_gap=_GW_TOP_GAP, gongwen=True)
     story += [
-        _gw_p(date_line, size, 0, leading=leading, indent=_GW_BODY_INDENT,
+        _gw_p(date_line, size, 0, leading=leading, indent=body_indent,
               font=body_font),
         _gw_p('地　　点：%s' % _meeting_value(meeting_info, 'place', 18),
-              size, 0, leading=leading, indent=_GW_BODY_INDENT, font=body_font),
-        _gw_p('出席人员：（签字按手印）', size, 0, leading=leading,
-              indent=_GW_BODY_INDENT, font=body_font),
+              size, 0, leading=leading, indent=body_indent, font=body_font),
+        _gw_p('出席人员：', size, 0, leading=leading,
+              indent=body_indent, font=body_font),
         Spacer(1, 4),
-        HRFlowable(width=width - 2 * _GW_BODY_INDENT, thickness=0.7,
+        HRFlowable(width=width - 2 * body_indent, thickness=0.7,
                    color=colors.black, hAlign='CENTER',
                    spaceBefore=2, spaceAfter=6),
         Spacer(1, 4),
         _gw_p('主持人：%s　　记录人：%s'
               % (_meeting_value(meeting_info, 'host', 8),
                  _meeting_value(meeting_info, 'recorder', 8)),
-              size, 0, leading=leading, indent=_GW_BODY_INDENT, font=body_font),
+              size, 0, leading=leading, indent=body_indent, font=body_font),
         Spacer(1, 6),
-        _flow_p(intro, size, leading, width,
-                first_indent=_GW_BODY_INDENT, first_line_indent=first_line,
-                font=body_font),
+        _flow_p(intro, size, leading, flow_width,
+                first_indent=body_indent, first_line_indent=first_line,
+                font=body_font, safety=0),
     ]
-    entry_width = width - 42 if size < 16 else width
+    entry_width = flow_width
+    entry_flows = []
     for index, app in enumerate(apps, 1):
-        story.append(KeepTogether([
-            _flow_p(
-                _meeting_household_entry(index, app, size),
-                size, leading, entry_width,
-                first_indent=_GW_BODY_INDENT, first_line_indent=first_line,
-                font=body_font,
-            ),
-        ]))
+        entry = _meeting_household_entry(index, app, size)
+        # 逐户条目按字段断行：首行姓名/事由，面积、类型、四至从第二行起，
+        # 避免姓名长短导致“申请面积”忽上忽下；正文仍按 28 字行宽自然排。
+        entry = entry.replace('申请面积：', _FLOW_HARD_BREAK + '申请面积：', 1)
+        flow = _flow_p(
+            entry,
+            size, leading, entry_width,
+            first_indent=body_indent, first_line_indent=first_line,
+            font=body_font, safety=0,
+            hard_break_marker=_FLOW_HARD_BREAK,
+        )
+        entry_flows.append((flow, flow.text.count('<br/>') + 1))
+
+    # 公文版式每页 22 行：首页标题、时间、地点、出席人员、主持人及引言约 9 行；
+    # 后续页不加抬头，按逐户实际行数装页，装不下就换页，不把某户拆到两页。
+    page_lines = 9
+    for flow, lines in entry_flows:
+        if page_lines + lines > 22:
+            story.append(PageBreak())
+            page_lines = 0
+        story.append(KeepTogether([flow]))
+        page_lines += lines
     story += [
         Spacer(1, 2),
-        _flow_p(conclusion, size, leading, width,
-                first_indent=_GW_BODY_INDENT, first_line_indent=first_line,
-                font=body_font),
+        _flow_p(conclusion, size, leading, flow_width,
+                first_indent=body_indent, first_line_indent=first_line,
+                font=body_font, safety=0),
     ]
     story += _org_block(width, size=size, gap=38)
     return story
