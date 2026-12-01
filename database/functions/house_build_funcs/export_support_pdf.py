@@ -24,7 +24,6 @@ from .export_app_pdf import (
     LAND_TYPES,
     _SignatureLine,
     _area_markup,
-    _area_p,
     _ensure_font,
     _p,
     _pick,
@@ -471,12 +470,15 @@ def _flow_p(text, size, leading, width, first_indent=28,
             lines[index + 1] = char + lines[index + 1]
 
     # 行尾只剩“标签：”时，把标签带到下一行，和取值放在一起。
+    # 但“1. 姓名：”这种序号标签不能带走，否则本行只剩一个孤零零的“1.”。
     for index in range(len(lines) - 1):
         line = lines[index]
         if line.endswith(('：', ':')):
             cut = max(line.rfind(char) for char in '；;，,、 ')
             label = line[cut + 1:]
-            if cut >= 0 and len(label) > 1 and len(label) < 18:
+            head = line[:cut + 1].strip()
+            numbered = re.fullmatch(r'[（(]?\d+[)）.．、]?', head) is not None
+            if cut >= 0 and len(label) > 1 and len(label) < 18 and not numbered:
                 lines[index] = line[:cut + 1]
                 lines[index + 1] = label + lines[index + 1]
 
@@ -696,6 +698,79 @@ def _meeting_household_entry(index, app, size):
     )
 
 
+_MEETING_FLAG_KEYS = ('meeting_truthful', 'meeting_qualified', 'meeting_dispute',
+                      'meeting_dispute_valid', 'meeting_approve')
+
+
+def _meeting_flags(apps):
+    """汇总各户在表单里选好的会议结论，返回逐户列表。
+
+    只要有一户的“必需项”没填齐，就返回 None，整段继续打印 □ 勾选框留给手填。
+    “异议是否成立”只在相邻权利人有异议时才必需。
+    """
+    required = ('meeting_truthful', 'meeting_qualified', 'meeting_dispute',
+                'meeting_approve')
+    flags = []
+    for app in apps:
+        item = {key: _s(app.get(key)).strip() for key in _MEETING_FLAG_KEYS}
+        if any(not item[key] for key in required):
+            return None
+        if item['meeting_dispute'] == '有' and not item['meeting_dispute_valid']:
+            return None
+        if item['meeting_dispute'] != '有':
+            item['meeting_dispute_valid'] = ''
+        flags.append(item)
+    return flags or None
+
+
+def _meeting_verdict(flags):
+    """单户结论的谓语部分，不带“会议研究”“公示报批”等上下文。"""
+    truth = '申请情况属实' if flags['meeting_truthful'] == '是' else '申请情况不属实'
+    qualified = '符合条件及要求' if flags['meeting_qualified'] == '是' else '不符合条件及要求'
+    if flags['meeting_dispute'] == '无':
+        dispute = '相邻权利人无异议'
+    else:
+        valid = '成立' if flags['meeting_dispute_valid'] == '是' else '不成立'
+        dispute = '相邻权利人存在异议，异议%s' % valid
+    approve = '同意通过' if flags['meeting_approve'] == '同意' else '不同意通过'
+    return '%s，%s，%s，%s' % (truth, qualified, dispute, approve)
+
+
+def _meeting_per_household(apps, flags, count):
+    """多户选择不一致时，按户单独成文：一句总起 + 逐户一条 + 公示尾句。
+
+    逐户条目不写“1. ”这类半角序号：ReportLab 会在“1. ”后的空格处二次断行，
+    把序号单独留在行首；用“姓名：”起句可整行按字宽排满。
+    """
+    lines = ['会议对上述 %d 户的用地建房申请逐一进行了研究，形成意见如下：' % count]
+    for app, item in zip(apps, flags):
+        name = _s(app.get('owner_name')) or (_BLANK * 6)
+        lines.append('%s：%s。' % (name, _meeting_verdict(item)))
+    lines.append('公示无异议后报上级审批。')
+    return lines
+
+
+def _meeting_conclusion(flags, names_text, count):
+    """把选好的结论拼成一句通顺的公文表述，不再出现 □。"""
+    if count == 1:
+        head = '会议研究了%s的建房申请，' % names_text
+        tail = '，经张榜公示无异议后，报送上级审批。'
+    else:
+        head = '会议对上述 %d 户的用地建房申请逐一进行了研究，' % count
+        tail = '，公示无异议后报上级审批。'
+    truth = ('认为申请情况属实' if flags['meeting_truthful'] == '是'
+             else '认为申请情况不属实')
+    qualified = ('符合条件及要求' if flags['meeting_qualified'] == '是'
+                 else '不符合条件及要求')
+    if flags['meeting_dispute'] == '无':
+        dispute = '相邻权利人无异议，'
+    else:
+        valid = '成立' if flags['meeting_dispute_valid'] == '是' else '不成立'
+        dispute = '相邻权利人存在异议，异议%s，' % valid
+    approve = '同意通过' if flags['meeting_approve'] == '同意' else '不同意通过'
+    return '%s%s，%s。%s%s%s' % (head, truth, qualified, dispute, approve, tail)
+
+
 def _meeting_story(apps, width, meeting_info=None):
     body_font, _ = _gw_fonts()
     apps = [app for app in (apps or []) if app]
@@ -727,7 +802,13 @@ def _meeting_story(apps, width, meeting_info=None):
             % count
         )
 
-    conclusion = (
+    flags = _meeting_flags(apps)
+    if flags and all(item == flags[0] for item in flags):
+        conclusions = [_meeting_conclusion(flags[0], escape(names_text), count)]
+    elif flags and count > 1:
+        conclusions = _meeting_per_household(apps, flags, count)
+    else:
+        conclusions = [(
         '会议研究了%s的建房申请，认为申请情况□是　□否属实，'
         '□是　□否符合条件及要求。'
         '相邻权利人□有　□无异议，异议（如有）□是　□否成立，'
@@ -737,7 +818,7 @@ def _meeting_story(apps, width, meeting_info=None):
         '认为申请情况□是　□否属实，□是　□否符合条件及要求。'
         '相邻权利人□有　□无异议，异议（如有）□是　□否成立，'
         '□同意　□不同意通过，公示无异议后报上级审批。' % count
-    )
+    )]
 
     meeting_date = _meeting_value(meeting_info, 'date', 0)
     if meeting_date:
@@ -793,13 +874,15 @@ def _meeting_story(apps, width, meeting_info=None):
             page_lines = 0
         story.append(KeepTogether([flow]))
         page_lines += lines
-    story += [
-        Spacer(1, 2),
-        _flow_p(conclusion, size, leading, flow_width,
-                first_indent=body_indent, first_line_indent=first_line,
-                font=body_font, safety=0),
-    ]
-    story += _org_block(width, size=size, gap=38)
+    # 结论段连同公章落款作为一个整体装页：多户不一致时逐户成文会多占几行，
+    # 宁可整块换到下一页（允许加页），也不要只剩“1.”或只有一个尾句孤零零留在页首。
+    tail = [Spacer(1, 2)]
+    for text in conclusions:
+        tail.append(_flow_p(text, size, leading, flow_width,
+                            first_indent=body_indent, first_line_indent=first_line,
+                            font=body_font, safety=0))
+    tail += _org_block(width, size=size, gap=38)
+    story.append(KeepTogether(tail))
     return story
 
 
@@ -807,68 +890,113 @@ def _meeting_record(app, width, meeting_info=None):
     return _meeting_story([app], width, meeting_info)
 
 
+def _publicity_scope(apps):
+    """按会议结论过滤公示对象：只公示会议“同意通过”的户。
+
+    全都没选会议结论时维持原行为（列出全部户），避免旧数据导不出公示；
+    有明确选择时，未通过的户不列入公示表，也不计入“拟同意上报”户数。
+    """
+    approves = [_s(app.get('meeting_approve')) for app in apps]
+    chosen = [app for app, value in zip(apps, approves) if value in ('同意', '不同意')]
+    if not chosen:
+        return list(apps), []
+    listed = [app for app, value in zip(apps, approves) if value == '同意']
+    rejected = [app for app, value in zip(apps, approves) if value == '不同意']
+    return listed, rejected
+
+
+def _publicity_area_p(value, size):
+    text = _area_markup(value, size)
+    if not text:
+        return ''
+    return _pre_p(text, size, 1, size * 1.45)
+
+
 def _publicity_table(apps, width, pad_rows=0, info=None):
+    body_font, _ = _gw_fonts()
+    cell = 10.5
     header = [
-        _p(text, 8.5, 1, leading=12)
+        _gw_p(text, cell, 1, leading=14, font=body_font)
         for text in ('姓名', '在册人口', '占地面积', '地类', '建房地址', '建筑面积', '建筑层数', '性质')
     ]
     rows = [header]
     for app in apps:
         rows.append([
-            _p(_s(app.get('owner_name')), 8.5, 1, leading=12),
-            _p(str(_member_count(app)), 8.5, 1, leading=12),
-            _area_p(app.get('apply_land_area'), 8.5, 1) or '',
-            _p(_s(_land_name(app)), 8.5, 1, leading=12),
-            _p(_full_address(app, info), 8.5, 1, leading=12),
-            _area_p(app.get('building_area'), 8.5, 1) or '',
-            _p(_s(app.get('floors')), 8.5, 1, leading=12),
-            _p(_s(_build_name(app)), 8.5, 1, leading=12),
+            _gw_p(_s(app.get('owner_name')), cell, 1, leading=15, font=body_font),
+            _gw_p(str(_member_count(app)), cell, 1, leading=15, font=body_font),
+            _publicity_area_p(app.get('apply_land_area'), cell),
+            _gw_p(_s(_land_name(app)), cell, 1, leading=15, font=body_font),
+            _gw_p(_full_address(app, info), cell, 1, leading=15, font=body_font),
+            _publicity_area_p(app.get('building_area'), cell),
+            _gw_p(_s(app.get('floors')), cell, 1, leading=15, font=body_font),
+            _gw_p(_s(_build_name(app)), cell, 1, leading=15, font=body_font),
         ])
     for _ in range(pad_rows):
         rows.append(['', '', '', '', '', '', '', ''])
 
-    ratios = (0.10, 0.09, 0.12, 0.16, 0.21, 0.12, 0.10, 0.10)
+    ratios = (0.09, 0.10, 0.12, 0.15, 0.20, 0.12, 0.11, 0.11)
     widths = [width * r for r in ratios]
-    heights = [30] + [34] * (len(rows) - 1)
-    table = Table(rows, colWidths=widths, rowHeights=heights, repeatRows=1, splitByRow=1)
+    table = Table(rows, colWidths=widths, repeatRows=1, splitByRow=1)
     table.setStyle(TableStyle([
         ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F2F2F2')),
-        ('FONTSIZE', (0, 0), (-1, 0), 8.5),
-        ('LEFTPADDING', (0, 0), (-1, -1), 2),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 2),
-        ('TOPPADDING', (0, 0), (-1, -1), 2),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
     ]))
     return table
 
 
 def _publicity(apps, width, pad_rows=0, info=None):
-    names = [_s(app.get('owner_name')) for app in apps]
-    names_text = '、'.join(name for name in names if name) or (_BLANK * 5)
-    story = _header('材料9', '农村集体经济组织成员（代表）大会审议情况公示', 15.5)
-    story += [
-        _p(
-            '经农村集体经济组织成员（代表）大会审议决定，拟同意上报%s等 %d 户的用地建房申请。'
-            '为方便群众监督，对建房户情况进行张榜公示，公示期满无异议或异议理由不成立的，报上级审批。'
-            % (names_text, len(apps)),
-            10.5, leading=20, firstLineIndent=21,
-        ),
-        Spacer(1, 6),
-        _p('一、公示时间（不少于5日）%s年%s月%s日至%s年%s月%s日止。'
-           % (_BLANK * 3, _BLANK * 2, _BLANK * 2, _BLANK * 3, _BLANK * 2, _BLANK * 2),
-           10.5, leading=20),
-        _p('二、反馈方式　　联系电话：%s' % (_BLANK * 12), 10.5, leading=20),
-        _p('三、公示内容', 10.5, leading=20),
-        Spacer(1, 4),
-        _publicity_table(apps, width, pad_rows, info=info),
-        Spacer(1, 10),
-        _p('附：1. 农村集体经济组织成员（代表）会议记录；2. 征求相邻权利人意见情况。',
-           10, leading=18),
-    ]
-    story += _org_block(width, '集体经济组织')
+    body_font, _ = _gw_fonts()
+    size = _GW_BODY_SIZE
+    leading = _GW_LEADING
+    first_line = size * 2
+    indent = 12
+    listed, rejected = _publicity_scope(apps)
+    count = len(listed)
+    names_text = '、'.join(name for name in (_s(app.get('owner_name')) for app in listed) if name)
+
+    def body(text):
+        return _flow_p(text, size, leading, width, first_indent=indent,
+                       first_line_indent=first_line, font=body_font, safety=0)
+
+    if count:
+        if count == 1:
+            head = ('经农村集体经济组织成员（代表）大会审议决定，'
+                    '拟同意上报%s1户的用地建房申请' % names_text)
+        else:
+            head = ('经农村集体经济组织成员（代表）大会审议决定，'
+                    '拟同意上报%s等%d户的用地建房申请' % (names_text, count))
+        if rejected:
+            head += '（另有%d户未通过会议审议，不列入本次公示）' % len(rejected)
+        head += ('。为方便群众监督，对建房户情况进行张榜公示，'
+                 '公示期满无异议或异议理由不成立的，报上级审批。')
+    else:
+        head = ('经农村集体经济组织成员（代表）大会审议决定，'
+                '本次申报的%d户均未通过会议审议，不予上报。' % len(apps))
+
+    story = _header('材料9', '农村集体经济组织成员（代表）大会审议情况公示',
+                    gap_after=24, top_gap=_GW_TOP_GAP, gongwen=True)
+    story.append(body(head))
+    story.append(body(
+        '一、公示时间（不少于5日）%s年%s月%s日至%s年%s月%s日止。'
+        % (_BLANK * 3, _BLANK * 2, _BLANK * 2, _BLANK * 3, _BLANK * 2, _BLANK * 2)))
+    story.append(body('二、反馈方式　　联系电话：%s' % (_BLANK * 12)))
+    if count:
+        story.append(body('三、公示内容'))
+        story.append(Spacer(1, 8))
+        story.append(_publicity_table(listed, width - 2 * _GW_BODY_INDENT,
+                                      pad_rows, info=info))
+        story.append(Spacer(1, 14))
+    else:
+        story.append(body('三、公示内容　　本次无可公示内容。'))
+    # 附注与公章落款整体装页：表格续页后不能只剩一个公章单独占一页
+    tail = [body('附：1.农村集体经济组织成员（代表）会议记录；2.征求相邻权利人意见情况。')]
+    tail += _org_block(width, size=size, gap=46)
+    story.append(KeepTogether(tail))
     return story
 
 

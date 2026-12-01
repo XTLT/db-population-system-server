@@ -10,6 +10,8 @@ APP_FIELDS = (
     'neighbor_opinion', 'design_plan', 'apply_reason',
     'village_opinion', 'village_leader', 'village_date',
     'applicant_signature', 'applicant_signature_at',
+    'meeting_truthful', 'meeting_qualified', 'meeting_dispute',
+    'meeting_dispute_valid', 'meeting_approve',
     'approval_land_area', 'approval_foundation_area', 'approval_address',
     'approval_build_type', 'approval_land_type', 'approval_house_floor_area',
     'approval_floors', 'approval_height',

@@ -256,3 +256,11 @@ def migrate_db(engine):
             conn.commit()
         except Exception:
             pass
+        # 建房申请表：材料8 会议记录结论（2026-12-01，表单选择、导出打印文字）
+        for _col in ('meeting_truthful', 'meeting_qualified', 'meeting_dispute',
+                     'meeting_dispute_valid', 'meeting_approve'):
+            try:
+                conn.execute(text("ALTER TABLE house_build_app ADD COLUMN %s VARCHAR DEFAULT ''" % _col))
+                conn.commit()
+            except Exception:
+                pass

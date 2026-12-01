@@ -56,6 +56,13 @@ class HouseBuildApp(Base):
     applicant_signature = Column(Text, default="")
     applicant_signature_at = Column(String, default="")
 
+    # ===== 材料8 会议记录结论（表单里选择，导出时直接打印文字）=====
+    meeting_truthful = Column(String, default="")       # 申请情况是否属实：是/否
+    meeting_qualified = Column(String, default="")      # 是否符合条件及要求：是/否
+    meeting_dispute = Column(String, default="")        # 相邻权利人是否有异议：有/无
+    meeting_dispute_valid = Column(String, default="")  # 异议是否成立：是/否
+    meeting_approve = Column(String, default="")        # 是否同意通过：同意/不同意
+
     # ===== 拟批准宅基地及建房情况（审批表）=====
     approval_land_area = Column(String, default="")
     approval_area_num = Column(Float, default=0.0)
