@@ -14,11 +14,15 @@
 #     -d <域名>    客户端访问域名，多个用英文逗号分隔（自动加入证书）
 #     -w <数量>    gunicorn 进程数（默认 2，一般不用改）
 #     -n <名称>    服务名前缀（默认 population，一般不用改）
+#     -v <村名>    本村名称，如 兴隆村（多村部署时必填，客户端靠它区分村）
+#     -t <乡镇名>  所属乡镇，如 三合镇（可选，和村名一起显示）
+#     -c <村码>    村码，如 xinglong（可选，用于安装包/更新目录命名）
 #     -y           全自动，不询问任何确认
 #
 # 示例:
 #     sudo bash install.sh -y
 #     sudo bash install.sh -p 5000 -d tension02.ren -y
+#     sudo bash install.sh -v 兴隆村 -t 三合镇 -c xinglong -y
 # ============================================================
 set -euo pipefail
 
@@ -26,6 +30,9 @@ PORT="${PORT:-5000}"
 WORKERS="${WORKERS:-2}"
 DOMAINS=""
 SVC_PREFIX="population"
+VILLAGE_NAME=""
+TOWN_NAME=""
+VILLAGE_CODE=""
 SKIP_CONFIRM=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -33,6 +40,9 @@ while [ $# -gt 0 ]; do
         -d) DOMAINS="$2"; shift 2 ;;
         -w) WORKERS="$2"; shift 2 ;;
         -n) SVC_PREFIX="$2"; shift 2 ;;
+        -v) VILLAGE_NAME="$2"; shift 2 ;;
+        -t) TOWN_NAME="$2"; shift 2 ;;
+        -c) VILLAGE_CODE="$2"; shift 2 ;;
         -y) SKIP_CONFIRM=1; shift ;;
         *) echo "未知参数: $1（用法见脚本头部注释）" >&2; exit 1 ;;
     esac
@@ -136,6 +146,20 @@ step "生成安全证书（10 年有效期，含本机 IP / 域名）"
 bash scripts/gen_certs.sh "$CERT_DIR" "$DOMAINS"
 [ -f "$CERT_DIR/server.crt" ] && [ -f "$CERT_DIR/client.key" ] \
     || { red "证书生成失败"; exit 1; }
+
+# ---- 6.5 本村身份（多村部署时客户端靠它区分连的是哪个村）----
+step "写入本村身份信息"
+if [ -n "$VILLAGE_NAME" ] || [ -n "$TOWN_NAME" ] || [ -n "$VILLAGE_CODE" ]; then
+    SET_ARGS=()
+    [ -n "$VILLAGE_NAME" ] && SET_ARGS+=(--name "$VILLAGE_NAME")
+    [ -n "$TOWN_NAME" ] && SET_ARGS+=(--town "$TOWN_NAME")
+    [ -n "$VILLAGE_CODE" ] && SET_ARGS+=(--code "$VILLAGE_CODE")
+    "$INSTALL_DIR/venv/bin/python" scripts/set_village.py "${SET_ARGS[@]}"
+else
+    # 不覆盖已存在的村名：重装/升级时没带 -v 就沿用原值
+    "$INSTALL_DIR/venv/bin/python" scripts/set_village.py --show || true
+    yellow "本次未指定 -v 村名；如需设置：venv/bin/python scripts/set_village.py --name 兴隆村 --town 三合镇"
+fi
 
 # ---- 7. systemd 服务 ----
 step "配置开机自启服务"

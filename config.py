@@ -46,6 +46,8 @@ LOG_DIR = os.path.join(DATA_DIR, "logs")
 CERT_DIR = os.path.join(DATA_DIR, "certs")
 REPORTS_DIR = os.path.join(DATA_DIR, "reports")
 UPDATES_DIR = os.path.join(DATA_DIR, "updates")
+# 多村部署：本实例（本村）的身份信息，客户端据此区分连的是哪个村
+INSTANCE_FILE = os.path.join(DATA_DIR, "instance.json")
 
 BACKUP_RETENTION_DAYS = 60
 BACKUP_SCHEDULE_DAY = 4

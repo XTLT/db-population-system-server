@@ -70,7 +70,7 @@ def create_app():
         land_subsidy_bp, pension_insurance_bp,
         dibao_payment_bp, tekun_payment_bp,
         disability_care_payment_bp, elderly_allowance_bp,
-        update_bp, report_files_bp
+        update_bp, report_files_bp, instance_bp
     )
     
     app.register_blueprint(auth_bp, url_prefix='/api')
@@ -92,10 +92,18 @@ def create_app():
     app.register_blueprint(disability_care_payment_bp, url_prefix='/api')
     app.register_blueprint(elderly_allowance_bp, url_prefix='/api')
     app.register_blueprint(update_bp, url_prefix='/api/update')
+    app.register_blueprint(instance_bp, url_prefix='/api')
 
     @app.route('/api/health')
     def health_check():
-        return jsonify({'healthy': True})
+        # 多村：health 顺带回报村名，客户端连上后能立刻确认连的是本村
+        from config_funcs import get_instance_info
+        info = get_instance_info()
+        return jsonify({
+            'healthy': True,
+            'village_code': info['village_code'],
+            'village_name': info['village_name'],
+        })
 
     @app.route('/')
     def index():

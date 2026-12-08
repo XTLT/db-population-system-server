@@ -7,8 +7,12 @@ from .encrypt_path import encrypt_path
 from .decrypt_path import decrypt_path
 from .get_data_dir import get_data_dir
 from .ensure_dirs import ensure_dirs
+from .get_instance_info import (
+    get_instance_info, write_instance_info, instance_summary,
+)
 
 __all__ = [
     'migrate_old_appdata', 'get_machine_key', 'get_fernet',
     'encrypt_path', 'decrypt_path', 'get_data_dir', 'ensure_dirs',
+    'get_instance_info', 'write_instance_info', 'instance_summary',
 ]

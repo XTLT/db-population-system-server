@@ -18,6 +18,7 @@ from .tekun_payment import bp as tekun_payment_bp
 from .disability_care_payment import bp as disability_care_payment_bp
 from .elderly_allowance import bp as elderly_allowance_bp
 from .update import bp as update_bp
+from .instance import bp as instance_bp
 
 __all__ = [
     'auth_bp',
@@ -39,4 +40,5 @@ __all__ = [
     'disability_care_payment_bp',
     'elderly_allowance_bp',
     'update_bp',
+    'instance_bp',
 ]
