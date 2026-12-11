@@ -3,6 +3,7 @@
 from ..._base import get_session
 from ...models.house_build_app import HouseBuildApp, HouseBuildMember
 from .serialize_app import serialize_app
+from .seq_sort import seq_key
 
 
 def list_house_build_apps(keyword='', status='', year=None, group_name='',
@@ -50,9 +51,10 @@ def list_house_build_apps(keyword='', status='', year=None, group_name='',
             members = (
                 session.query(HouseBuildMember)
                 .filter(HouseBuildMember.app_id.in_(app_ids))
-                .order_by(HouseBuildMember.app_id, HouseBuildMember.seq)
                 .all()
             )
+            # seq 是字符串，直接排序会变成 1、10、11…2，按数值排。
+            members.sort(key=lambda m: (m.app_id, seq_key(m.seq)))
             for m in members:
                 member_map.setdefault(m.app_id, []).append(m)
 

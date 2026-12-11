@@ -2,6 +2,7 @@
 
 from ..._base import get_session
 from ...models.house_build_app import HouseBuildApp, HouseBuildMember
+from .photo_store import delete_app_photos
 
 
 def delete_house_build_app(app_id):
@@ -13,6 +14,7 @@ def delete_house_build_app(app_id):
         session.query(HouseBuildMember).filter(
             HouseBuildMember.app_id == app_id
         ).delete(synchronize_session=False)
+        delete_app_photos(session, app_id)
         session.delete(app)
         session.commit()
         return True

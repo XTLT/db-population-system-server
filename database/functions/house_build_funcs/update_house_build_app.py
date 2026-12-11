@@ -7,7 +7,9 @@ from ..._base import get_session
 from ...models.house_build_app import HouseBuildApp, HouseBuildMember
 from .create_house_build_app import normalize_approvals
 from .fields import APP_FIELDS, to_number
+from .photo_store import list_photos, sync_photos
 from .serialize_app import serialize_app
+from .seq_sort import seq_key
 from .signature import normalize_signature
 
 
@@ -68,15 +70,18 @@ def update_house_build_app(app_id, data, operator=''):
                 session.add(mem)
                 members.append(mem)
 
+        if 'photos' in data:
+            sync_photos(session, app_id, data.get('photos'))
+
         session.commit()
         if members is None:
             members = (
                 session.query(HouseBuildMember)
                 .filter(HouseBuildMember.app_id == app_id)
-                .order_by(HouseBuildMember.seq)
                 .all()
             )
-        return serialize_app(app, members)
+            members.sort(key=lambda m: seq_key(m.seq))
+        return serialize_app(app, members, list_photos(session, app_id))
     except Exception:
         session.rollback()
         raise

@@ -8,6 +8,7 @@ from ..._base import get_session
 from ...models.house_build_app import HouseBuildApp, HouseBuildMember
 from .fields import APP_FIELDS, APPROVAL_KEYS, to_number
 from .gen_app_id import gen_app_id
+from .photo_store import list_photos, sync_photos
 from .serialize_app import serialize_app
 from .signature import normalize_signature
 
@@ -94,9 +95,11 @@ def create_house_build_app(data, operator=''):
             members.append(mem)
 
         session.add(app)
+        session.flush()
+        sync_photos(session, app_id, data.get('photos'))
         session.commit()
         session.refresh(app)
-        result = serialize_app(app, members)
+        result = serialize_app(app, members, list_photos(session, app_id))
         return result
     except Exception:
         session.rollback()

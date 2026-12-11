@@ -105,3 +105,21 @@ class HouseBuildMember(Base):
     relation = Column(String, default="")
     id_card = Column(String, default="")
     hukou = Column(String, default="")
+
+
+class HouseBuildPhoto(Base):
+    """建房资料的证件照片：身份证正反面、户口簿各页。
+
+    图片按 base64 存库，跟着数据库一起备份/迁移，不依赖 Photos 目录；
+    kind: id_front（身份证正面）/ id_back（反面）/ household（户口簿页），
+    seq 是同类内的页序，导出时按数值排序。
+    """
+
+    __tablename__ = "house_build_photo"
+
+    id = Column(String, primary_key=True)
+    app_id = Column(String, nullable=False, index=True)
+    kind = Column(String, default="")
+    seq = Column(String, default="")
+    data = Column(Text, default="")  # JPEG base64（不含 data: 前缀）
+    created_at = Column(String, default="")

@@ -182,6 +182,68 @@ def _fill_apply(ws, app):
     _autofit(ws, 20, 98.375, 25.0, min_height=25.0)
     _autofit(ws, 22, 98.375, 69.0, min_height=69.0)
 
+    if len(members) > 5:
+        _append_member_continuation(ws, members)
+
+
+def _append_member_continuation(ws, members):
+    """家庭成员超过 5 人时的续页块。
+
+    模板表体 5..9 行是成员行，往下整体是合并好的固定格，插入行会破坏
+    合并区（D11:I11、B22:I22、A10:A19 等），所以在备注之后另起一段
+    “家庭成员（续）”续接表，样式沿用第 5 行单元格。
+    """
+    from copy import copy
+
+    pool = ['B5', 'C5', 'D5', 'E5', 'F5', 'G5', 'H5', 'I5']
+    start = 25  # 24 行留空一行，避免与备注贴在一起
+
+    ws.row_dimensions[start].height = 24.0
+    ws.merge_cells(start_row=start, start_column=2, end_row=start, end_column=9)
+    title = ws.cell(row=start, column=2, value='家庭成员信息（续）')
+    title.alignment = Alignment(horizontal='center', vertical='center')
+    title_font = copy(ws['B4'].font)
+    title_font.bold = True
+    title.font = title_font
+    for column in range(2, 10):
+        ws.cell(row=start, column=column)._style = copy(ws['B4']._style)
+
+    header_row = start + 1
+    ws.row_dimensions[header_row].height = 25.0
+    headers = {2: '姓名', 3: '年龄', 4: '与户主关系', 5: '身份证号', 7: '户口所在地'}
+    for column in range(2, 10):
+        cell = ws.cell(row=header_row, column=column, value=headers.get(column, ''))
+        cell._style = copy(ws['B4']._style)
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    ws.merge_cells(start_row=header_row, start_column=5, end_row=header_row, end_column=6)
+    ws.merge_cells(start_row=header_row, start_column=7, end_row=header_row, end_column=9)
+
+    row = header_row
+    for member in members[5:]:
+        row += 1
+        ws.row_dimensions[row].height = 24.0
+        values = {
+            2: _s(member.get('name')),
+            3: _s(member.get('age')),
+            4: _s(member.get('relation')),
+            5: _s(member.get('id_card')),
+            7: _s(member.get('hukou')),
+        }
+        for column in range(2, 10):
+            cell = ws.cell(row=row, column=column, value=values.get(column, ''))
+            cell._style = copy(ws['B5']._style)
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+        ws.merge_cells(start_row=row, start_column=5, end_row=row, end_column=6)
+        ws.merge_cells(start_row=row, start_column=7, end_row=row, end_column=9)
+
+    ws.print_area = 'A1:I%d' % row
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    if ws.sheet_properties.pageSetUpPr is None:
+        from openpyxl.worksheet.properties import PageSetupProperties
+        ws.sheet_properties.pageSetUpPr = PageSetupProperties()
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
 
 def _fill_approval(ws, app):
     _set(ws, 'C2', _s(app.get('owner_name')))

@@ -23,7 +23,7 @@ def _approvals(raw):
     return out
 
 
-def serialize_app(app, members=None):
+def serialize_app(app, members=None, photos=None):
     if app is None:
         return None
     return {
@@ -95,4 +95,5 @@ def serialize_app(app, members=None):
             }
             for m in (members or [])
         ],
+        'photos': list(photos or []),
     }

@@ -315,13 +315,31 @@ def _disposal_markup(app, size=9):
 
 
 def _build_apply(app, width, limit, applicant_signature_path=None):
-    """申请表：9 列网格，按模板合并区拼装。"""
+    """申请表：9 列网格，按模板合并区拼装。
+
+    家庭成员行数按实际人数展开：空白模板给 5 行，人多就继续往下加行，
+    不再截断到 5 人（2026-12-11 用户反馈）。成员行之后的所有行整体下移。
+    一页排不下时，多出的成员另起“家庭成员信息（续）”页，避免把申请理由、
+    村委会意见等固定格压到变形。返回 (table, 续页成员列表)。
+    """
     col = [width * r for r in (61.1 / 474.2, 49.1 / 474.2, 49.1 / 474.2, 49.1 / 474.2,
                                49.1 / 474.2, 49.1 / 474.2, 53.8 / 474.2, 49.1 / 474.2,
                                64.7 / 474.2)]
-    members = app.get('members') or []
+    members_all = app.get('members') or []
+    # 固定格（不含成员行）大致占用：标题 28 + 表头/申请人 75 + 10 个固定行 250
+    # + 申请理由 50 + 村委会意见 69 + 备注 30 ≈ 502；成员行最低按 19 留字。
+    usable = limit - 14
+    capacity = max(5, int((usable - 502) / 19.0))
+    member_rows = min(max(5, len(members_all)), capacity)
+    members = members_all[:member_rows]
+    overflow = members_all[member_rows:]
+    extra = member_rows - 5
 
-    grid = [['' for _ in range(9)] for _ in range(23)]
+    def R(row):
+        """成员区之后的固定行号，按多出来的成员行整体下移。"""
+        return row if row < 9 else row + extra
+
+    grid = [['' for _ in range(9)] for _ in range(23 + extra)]
 
     def put(row, colno, text, size=10, align=0):
         grid[row][colno] = _p(text, size, align) if text is not None else ''
@@ -355,53 +373,70 @@ def _build_apply(app, width, limit, applicant_signature_path=None):
 
     put(3, 0, '家庭成员\n信息', 11, 1)
     put(3, 1, '姓名', 10, 1); put(3, 2, '年龄', 10, 1)
-    put(3, 3, '与户主关系', 10, 1); put(3, 4, '身份证号', 10, 1)
+    put(3, 3, '与户主\n关系', 9, 1); put(3, 4, '身份证号', 10, 1)
     put(3, 6, '户口所在地', 10, 1)
 
-    for index in range(5):
+    # 成员多时行被压到 19 上下，10 号字两行会叠在一起，降到 9 号；
+    # 姓名列窄，长姓名再按实际字宽降到 8 号，保证一行放下不压行。
+    msize = 10 if member_rows <= 10 else 9
+
+    def fit_size(text, box_width, sizes=(10, 9, 8, 7)):
+        if not text:
+            return msize
+        font = _ensure_font()
+        for size in sizes:
+            if pdfmetrics.stringWidth(text, font, size) <= box_width - 8:
+                return size
+        return sizes[-1]
+
+    name_width = col[1]
+    relation_width = col[3]
+    for index in range(member_rows):
         row = 4 + index
         member = members[index] if index < len(members) else {}
-        put(row, 1, _s(member.get('name')), 10, 1)
-        put(row, 2, _s(member.get('age')), 10, 1)
-        put(row, 3, _s(member.get('relation')), 10, 1)
-        put(row, 4, _s(member.get('id_card')), 10, 1)
-        put(row, 6, _s(member.get('hukou')), 10, 1)
+        name = _s(member.get('name'))
+        relation = _s(member.get('relation'))
+        put(row, 1, name, fit_size(name, name_width, (msize, 9, 8, 7)), 1)
+        put(row, 2, _s(member.get('age')), msize, 1)
+        put(row, 3, relation, fit_size(relation, relation_width, (msize, 9, 8, 7)), 1)
+        put(row, 4, _s(member.get('id_card')), msize, 1)
+        put(row, 6, _s(member.get('hukou')), msize, 1)
 
-    put(9, 0, '拟申请\n宅基地\n及建房\n(规划许可)\n情况', 11, 1)
-    put(9, 1, '宅基地面积', 10, 1); put_area(9, 3, app.get('apply_land_area'), 10, 1)
-    put(9, 4, '建筑面积', 10, 1); put_area(9, 5, app.get('building_area'), 10, 1)
-    put(9, 6, '权属证书号', 9, 1); put(9, 7, _s(app.get('cert_no')), 9, 1)
+    put(R(9), 0, '拟申请\n宅基地\n及建房\n(规划许可)\n情况', 11, 1)
+    put(R(9), 1, '宅基地面积', 10, 1); put_area(R(9), 3, app.get('apply_land_area'), 10, 1)
+    put(R(9), 4, '建筑面积', 10, 1); put_area(R(9), 5, app.get('building_area'), 10, 1)
+    put(R(9), 6, '权属证书号', 9, 1); put(R(9), 7, _s(app.get('cert_no')), 9, 1)
 
-    put(10, 1, '现宅基地处置情况', 10, 1)
-    put_raw(10, 3, _disposal_markup(app, 9), 9, 0)
-    put(11, 1, '宅基地面积', 10, 1); put_area(11, 3, app.get('current_land_area'), 10, 1)
-    put(11, 5, '房基占地面积', 10, 1); put_area(11, 7, app.get('foundation_area'), 10, 1)
+    put(R(10), 1, '现宅基地处置情况', 10, 1)
+    put_raw(R(10), 3, _disposal_markup(app, 9), 9, 0)
+    put(R(11), 1, '宅基地面积', 10, 1); put_area(R(11), 3, app.get('current_land_area'), 10, 1)
+    put(R(11), 5, '房基占地面积', 10, 1); put_area(R(11), 7, app.get('foundation_area'), 10, 1)
 
-    put(12, 1, '四至', 10, 1)
-    put(12, 2, '东至：%s        南至：%s' % (_s(app.get('east_to')), _s(app.get('south_to'))), 9, 0)
-    put(13, 2, '西至：%s             北至：%s' % (_s(app.get('west_to')), _s(app.get('north_to'))), 9, 0)
-    put(12, 6, _tick(BUILD_TYPES, app.get('build_type'), '建房类型：'), 9, 0)
+    put(R(12), 1, '四至', 10, 1)
+    put(R(12), 2, '东至：%s        南至：%s' % (_s(app.get('east_to')), _s(app.get('south_to'))), 9, 0)
+    put(R(13), 2, '西至：%s             北至：%s' % (_s(app.get('west_to')), _s(app.get('north_to'))), 9, 0)
+    put(R(12), 6, _tick(BUILD_TYPES, app.get('build_type'), '建房类型：'), 9, 0)
 
-    put(14, 1, '地类', 10, 1)
-    put(14, 2, _tick(LAND_TYPES, app.get('land_type'), '', '    '), 9, 0)
+    put(R(14), 1, '地类', 10, 1)
+    put(R(14), 2, _tick(LAND_TYPES, app.get('land_type'), '', '    '), 9, 0)
 
-    put(16, 1, '住房建筑面积', 10, 1); put_area(16, 3, app.get('house_floor_area'), 10, 1)
-    put(16, 4, '建筑\n层数', 10, 1); put(16, 5, _s(app.get('floors')), 10, 1)
-    put(16, 6, '建筑高度', 10, 1); put(16, 7, _s(app.get('building_height')), 10, 1)
+    put(R(16), 1, '住房建筑面积', 10, 1); put_area(R(16), 3, app.get('house_floor_area'), 10, 1)
+    put(R(16), 4, '建筑\n层数', 10, 1); put(R(16), 5, _s(app.get('floors')), 10, 1)
+    put(R(16), 6, '建筑高度', 10, 1); put(R(16), 7, _s(app.get('building_height')), 10, 1)
 
     neighbor = _s(app.get('neighbor_opinion'))
     yes = '√' if neighbor in ('1', '是') else ''
     no = '√' if neighbor in ('2', '否') else ''
-    put(17, 1, '是否征求相邻权利人意见：   1.是%s      2.否%s' % (yes, no), 10, 0)
+    put(R(17), 1, '是否征求相邻权利人意见：   1.是%s      2.否%s' % (yes, no), 10, 0)
 
     design = _s(app.get('design_plan'))
     yes = '√' if design in ('1', '是') else ''
     no = '√' if design in ('2', '否') else ''
-    put(18, 1, '是否有农村住宅设计方案或拟采用的住宅建设通用图集：  1.是%s     2.否%s' % (yes, no), 9, 0)
+    put(R(18), 1, '是否有农村住宅设计方案或拟采用的住宅建设通用图集：  1.是%s     2.否%s' % (yes, no), 9, 0)
 
-    put(19, 0, '申请理由', 11, 1)
+    put(R(19), 0, '申请理由', 11, 1)
     put_sign(
-        19,
+        R(19),
         1,
         _s(app.get('apply_reason')),
         APPLICANT_SIGN,
@@ -410,72 +445,120 @@ def _build_apply(app, width, limit, applicant_signature_path=None):
         date_text=_date_cn(app.get('applicant_signature_at')),
     )
 
-    put(21, 0, '村集体经济\n组织或村民\n委员会意见', 11, 1)
-    put_sign(21, 1, _s(app.get('village_opinion')), VILLAGE_SIGN, 10)
+    put(R(21), 0, '村集体经济\n组织或村民\n委员会意见', 11, 1)
+    put_sign(R(21), 1, _s(app.get('village_opinion')), VILLAGE_SIGN, 10)
 
-    put(22, 0, '备注', 10, 1)
-    put(22, 1, '宅基地涉及占用耕地的，宅基地面积最高不超过170平方米；宅基地不涉及占用耕地的，\n'
-               '宅基地面积最高不超过200平方米。', 10, 0)
+    put(R(22), 0, '备注', 10, 1)
+    put(R(22), 1, '宅基地涉及占用耕地的，宅基地面积最高不超过170平方米；宅基地不涉及占用耕地的，\n'
+                  '宅基地面积最高不超过200平方米。', 10, 0)
 
     spans = [
         ('SPAN', (0, 0), (8, 0)),
         ('SPAN', (0, 1), (0, 2)),
         ('SPAN', (2, 2), (3, 2)), ('SPAN', (4, 2), (5, 2)), ('SPAN', (6, 2), (8, 2)),
-        ('SPAN', (0, 3), (0, 8)),
+        ('SPAN', (0, 3), (0, 3 + member_rows)),
         ('SPAN', (4, 3), (5, 3)), ('SPAN', (6, 3), (8, 3)),
     ]
-    for index in range(5):
+    for index in range(member_rows):
         row = 4 + index
         spans.append(('SPAN', (4, row), (5, row)))
         spans.append(('SPAN', (6, row), (8, row)))
     spans += [
-        ('SPAN', (0, 9), (0, 18)),
-        ('SPAN', (1, 9), (2, 9)), ('SPAN', (7, 9), (8, 9)),
-        ('SPAN', (1, 10), (2, 10)), ('SPAN', (3, 10), (8, 10)),
-        ('SPAN', (1, 11), (2, 11)), ('SPAN', (3, 11), (4, 11)),
-        ('SPAN', (5, 11), (6, 11)), ('SPAN', (7, 11), (8, 11)),
-        ('SPAN', (1, 12), (1, 13)), ('SPAN', (2, 12), (5, 12)),
-        ('SPAN', (2, 13), (5, 13)), ('SPAN', (6, 12), (8, 15)),
-        ('SPAN', (1, 14), (1, 15)), ('SPAN', (2, 14), (5, 15)),
-        ('SPAN', (1, 16), (2, 16)), ('SPAN', (7, 16), (8, 16)),
-        ('SPAN', (1, 17), (8, 17)),
-        ('SPAN', (1, 18), (8, 18)),
-        ('SPAN', (0, 19), (0, 20)),
-        ('SPAN', (1, 19), (8, 20)),
-        ('SPAN', (1, 21), (8, 21)),
-        ('SPAN', (1, 22), (8, 22)),
+        ('SPAN', (0, R(9)), (0, R(18))),
+        ('SPAN', (1, R(9)), (2, R(9))), ('SPAN', (7, R(9)), (8, R(9))),
+        ('SPAN', (1, R(10)), (2, R(10))), ('SPAN', (3, R(10)), (8, R(10))),
+        ('SPAN', (1, R(11)), (2, R(11))), ('SPAN', (3, R(11)), (4, R(11))),
+        ('SPAN', (5, R(11)), (6, R(11))), ('SPAN', (7, R(11)), (8, R(11))),
+        ('SPAN', (1, R(12)), (1, R(13))), ('SPAN', (2, R(12)), (5, R(12))),
+        ('SPAN', (2, R(13)), (5, R(13))), ('SPAN', (6, R(12)), (8, R(15))),
+        ('SPAN', (1, R(14)), (1, R(15))), ('SPAN', (2, R(14)), (5, R(15))),
+        ('SPAN', (1, R(16)), (2, R(16))), ('SPAN', (7, R(16)), (8, R(16))),
+        ('SPAN', (1, R(17)), (8, R(17))),
+        ('SPAN', (1, R(18)), (8, R(18))),
+        ('SPAN', (0, R(19)), (0, R(20))),
+        ('SPAN', (1, R(19)), (8, R(20))),
+        ('SPAN', (1, R(21)), (8, R(21))),
+        ('SPAN', (1, R(22)), (8, R(22))),
     ]
 
-    heights = [28.0] + [25.0] * 18 + [25.0, 25.0] + [69.0, 30.0]
+    heights = ([28.0] + [25.0] * (3 + member_rows + 10)
+               + [25.0, 25.0] + [69.0, 30.0])
 
     reason_text = '%s\n\n%s' % (_s(app.get('apply_reason')), APPLICANT_SIGN)
     need = _need_height(reason_text, width - col[0], 10)
     if applicant_signature_path:
         # 签名图行约 34 高，比空白文本行多占约 20，避免把落款压出格。
         need = _need_height(_s(app.get('apply_reason')), width - col[0], 10) + 14 + 36
-    if need > heights[19] + heights[20]:
-        heights[20] += need - heights[19] - heights[20]
+    if need > heights[R(19)] + heights[R(20)]:
+        heights[R(20)] += need - heights[R(19)] - heights[R(20)]
 
     village_text = '%s\n\n%s' % (_s(app.get('village_opinion')), VILLAGE_SIGN)
     need = _need_height(village_text, width - col[0], 10)
-    if need > heights[21]:
-        heights[21] = need
+    if need > heights[R(21)]:
+        heights[R(21)] = need
 
-    heights = _fit_heights(heights, limit, 14.0)
+    # 固定格保持原有高度，只压成员行：整表等比压缩会把申请理由、村委会意见
+    # 挤到字叠字（2026-12-11）。
+    member_total = sum(heights[4:4 + member_rows])
+    fixed_total = sum(heights) - member_total
+    room = usable - fixed_total
+    if member_rows and room < member_total:
+        row_h = max(15.0, room / float(member_rows))
+        for index in range(member_rows):
+            heights[4 + index] = round(row_h, 1)
+    if sum(heights) > usable:
+        # 申请理由/意见写得特别长时仍兜底等比压缩，尽量不串页。
+        heights = _fit_heights(heights, usable, 13.0)
     table = Table(grid, colWidths=col, rowHeights=heights)
     table.setStyle(TableStyle(
         spans + [
             ('GRID', (0, 0), (-1, -1), 0.6, '#000000'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('VALIGN', (1, 19), (8, 20), 'BOTTOM'),
-            ('VALIGN', (1, 21), (8, 21), 'BOTTOM'),
+            ('VALIGN', (1, R(19)), (8, R(20)), 'BOTTOM'),
+            ('VALIGN', (1, R(21)), (8, R(21)), 'BOTTOM'),
             ('LEFTPADDING', (0, 0), (-1, -1), 3),
             ('RIGHTPADDING', (0, 0), (-1, -1), 3),
             ('TOPPADDING', (0, 0), (-1, -1), 2),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
         ]
     ))
-    return table
+    return table, overflow
+
+
+def _build_member_continuation(members, width, limit):
+    """家庭成员续页：一页排不下的成员，按 5 列续接表打印。"""
+    col = [width * r for r in (61.1 / 474.2, 49.1 / 474.2, 49.1 / 474.2, 49.1 / 474.2,
+                               49.1 / 474.2, 49.1 / 474.2, 53.8 / 474.2, 49.1 / 474.2,
+                               64.7 / 474.2)]
+    widths = [col[1], col[2], col[3], col[4] + col[5], col[6] + col[7] + col[8]]
+
+    rows = [[_p('姓名', 10, 1), _p('年龄', 10, 1), _p('与户主\n关系', 9, 1),
+             _p('身份证号', 10, 1), _p('户口所在地', 10, 1)]]
+    for member in members:
+        rows.append([
+            _p(_s(member.get('name')), 10, 1),
+            _p(_s(member.get('age')), 10, 1),
+            _p(_s(member.get('relation')), 10, 1),
+            _p(_s(member.get('id_card')), 10, 1),
+            _p(_s(member.get('hukou')), 10, 1),
+        ])
+
+    heights = [28.0] + [25.0] * len(members)
+    room = limit - 14 - 40  # 40 留给标题
+    if sum(heights) > room:
+        heights = _fit_heights(heights, room, 13.0)
+
+    table = Table(rows, colWidths=widths, rowHeights=heights, repeatRows=1)
+    table.setStyle(TableStyle([
+        ('GRID', (0, 0), (-1, -1), 0.6, '#000000'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('TOPPADDING', (0, 0), (-1, -1), 2),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+    ]))
+    caption = _p('农村宅基地和建房(规划许可)申请表——家庭成员信息（续）', 13, 1)
+    return [caption, Spacer(1, 8), table]
 
 
 def _seal_indent(size=9):
@@ -618,8 +701,12 @@ def export_app_pdf(app, meeting_info=None):
         title='宅基地建房申请_%s' % _s(app.get('owner_name')),
         author='人口通',
     )
-    story = [
-        _build_apply(app, width, limit, applicant_signature_path),
+    apply_table, overflow = _build_apply(app, width, limit, applicant_signature_path)
+    story = [apply_table]
+    if overflow:
+        story.append(PageBreak())
+        story.extend(_build_member_continuation(overflow, width, limit))
+    story += [
         PageBreak(),
         _build_approval(app, width, limit),
     ]
@@ -627,6 +714,9 @@ def export_app_pdf(app, meeting_info=None):
     from .export_support_pdf import build_support_story
     story.append(PageBreak())
     story.extend(build_support_story(app, width, applicant_signature_path, meeting_info))
+    # 证件附页：身份证正反面同页（正面在前）、户口簿一页两张；没传照片就不加页。
+    from .export_photos_pdf import build_photo_story
+    story.extend(build_photo_story(app, width, limit, tmp_dir, _ensure_font()))
     doc.build(story)
     return out_path
 
@@ -672,13 +762,21 @@ def export_apps_pdf(apps, meeting_info=None):
         )
         if index:
             story.append(PageBreak())
-        story.append(_build_apply(app, width, limit, signature_path))
+        apply_table, overflow = _build_apply(app, width, limit, signature_path)
+        story.append(apply_table)
+        if overflow:
+            story.append(PageBreak())
+            story.extend(_build_member_continuation(overflow, width, limit))
         story.append(PageBreak())
         story.append(_build_approval(app, width, limit))
         story.append(PageBreak())
         # 局部导入避免与附页模块循环引用。
         from .export_support_pdf import build_household_support_story
         story.extend(build_household_support_story(app, width, signature_path, meeting_info))
+        # 每户自己的证件附页；文件名加户序号前缀，避免多户共用临时目录时互相覆盖。
+        from .export_photos_pdf import build_photo_story
+        story.extend(build_photo_story(app, width, limit, tmp_dir, _ensure_font(),
+                                       tag='p%d_' % index))
 
     from .export_support_pdf import build_shared_support_story
     story.append(PageBreak())
